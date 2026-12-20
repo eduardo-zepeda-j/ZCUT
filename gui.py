@@ -590,7 +590,7 @@ class ZCutApp:
         tabs.pack(side="left", padx=(40, 0))
         self._tab_pills = {}
         for name, label in (("analisis", "Análisis"), ("prompt", "Prompt del sistema")):
-            pill = Pill(tabs, label, lambda n=name: self._show_tab(n), outer=BG,
+            pill = Pill(tabs, label, lambda n=name: self._open_tab(n), outer=BG,
                         bg=PANEL2, fg=TEXT2, hover_bg=BORDER, hover_fg=TEXT,
                         font=F(9, "bold"), padx=18, pady=8)
             pill.pack(side="left", padx=(0, 8))
@@ -630,6 +630,82 @@ class ZCutApp:
         self._prompt_view = tk.Frame(self.root, bg=BG)
         self._build_prompt_tab(self._prompt_view)
         self._show_tab(self._active_tab)
+
+    # ── Código para ajustar el prompt ─────────────────────────────────────────
+
+    def _open_tab(self, name):
+        """Clic en una pestaña. La del prompt pide el código cada vez que se
+        entra (y lo define la primera vez)."""
+        if name == "prompt" and self._active_tab != "prompt":
+            if not prompt_store.has_code():
+                if not self._code_dialog("define"):
+                    return
+            elif not self._code_dialog("enter"):
+                return
+        self._show_tab(name)
+
+    def _code_dialog(self, mode):
+        """mode: "define" (primera vez), "enter" (pedirlo) o "change".
+        Devuelve True si el código quedó definido / se escribió bien."""
+        texts = {
+            "define": ("Define un código", "Es la primera vez que abres el prompt del sistema. "
+                       "Define un código: se pedirá cada vez que alguien quiera verlo o ajustarlo.",
+                       "Guardar código"),
+            "enter": ("Código del prompt", "Escribe el código para ver y ajustar el prompt del sistema.",
+                      "Entrar"),
+            "change": ("Cambiar código", "Escribe el código nuevo dos veces.", "Cambiar código"),
+        }[mode]
+        new = mode != "enter"
+        win = tk.Toplevel(self.root)
+        win.title(texts[0])
+        win.configure(bg=PANEL); win.transient(self.root); win.resizable(False, False)
+        _center_on(win, self.root, 440, 350 if new else 265)
+        win.after(10, win.grab_set)
+        box = tk.Frame(win, bg=PANEL, padx=24, pady=20); box.pack(fill="both", expand=True)
+        tk.Label(box, text=texts[0], font=F(13, "bold"), fg=TEXT, bg=PANEL).pack(anchor="w")
+        tk.Label(box, text=texts[1], font=F(9), fg=TEXT2, bg=PANEL, justify="left",
+                 wraplength=390).pack(anchor="w", pady=(4, 12))
+        v1, v2 = tk.StringVar(), tk.StringVar()
+        entries = []
+        for label, var in ((("Código nuevo" if new else "Código"), v1),) + \
+                          ((("Repite el código", v2),) if new else ()):
+            tk.Label(box, text=label, font=F(8, "bold"), fg=TEXT3, bg=PANEL).pack(anchor="w")
+            ef, entry = rounded_entry(box, PANEL, PANEL2, BORDER, BLUE, TEXT, var=var, show="•",
+                                      font=F(10), ipady=5)
+            ef.pack(fill="x", pady=(2, 8))
+            entries.append(entry)
+        msg = tk.Label(box, text="", font=F(8), fg=RED_TEXT, bg=PANEL, anchor="w",
+                       justify="left", wraplength=390)
+        msg.pack(fill="x")
+        ok = {"v": False}
+
+        def accept(_e=None):
+            code = v1.get()
+            if new:
+                if code != v2.get():
+                    msg.config(text="Los dos códigos no coinciden."); return
+                good, why = prompt_store.set_code(code)
+                if not good:
+                    msg.config(text=why); return
+            elif not prompt_store.check_code(code):
+                msg.config(text="Código incorrecto."); v1.set(""); return
+            ok["v"] = True
+            win.destroy()
+
+        bar = tk.Frame(box, bg=PANEL); bar.pack(fill="x", side="bottom", pady=(12, 0))
+        Pill(bar, texts[2], accept, outer=PANEL, bg=BLUE, fg=ON_ACCENT, hover_bg=BLUE_DIM,
+             font=F(9, "bold"), padx=20, pady=8).pack(side="right")
+        Pill(bar, "Cancelar", win.destroy, outer=PANEL, bg=PANEL2, fg=TEXT, hover_bg=BORDER,
+             font=F(9, "bold"), padx=16, pady=8).pack(side="right", padx=(0, 8))
+        win.bind("<Return>", accept)
+        win.bind("<Escape>", lambda e: win.destroy())
+        entries[0].focus_set()
+        win.wait_window()
+        return ok["v"]
+
+    def _change_prompt_code(self):
+        if self._code_dialog("change"):
+            self._prompt_msg.config(text="Código cambiado.", fg=GREEN_TEXT)
 
     # ── Pestañas ─────────────────────────────────────────────────────────────
 
@@ -709,6 +785,8 @@ class ZCutApp:
         Pill(bar, "Restaurar predeterminado", self._reset_prompt, outer=BG, bg=PANEL2,
              fg=TEXT, hover_bg=BORDER, font=F(9, "bold"), padx=18, pady=8,
              border=BORDER).pack(side="left", padx=(10, 0))
+        Pill(bar, "Cambiar código", self._change_prompt_code, outer=BG, bg=BG, fg=BLUE,
+             hover_bg=PANEL2, font=F(9, "bold"), padx=12, pady=8).pack(side="right")
         self._prompt_msg = tk.Label(bar, text="", font=F(9), fg=TEXT3, bg=BG, anchor="w",
                                     justify="left", wraplength=900)
         self._prompt_msg.pack(side="left", padx=(16, 0), fill="x", expand=True)

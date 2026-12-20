@@ -7,6 +7,8 @@ escuchando la forma de onda.
 ## Funciones
 
 - **Transcripción local** con Whisper acelerado en Apple Silicon (MLX).
+  La transcripción se divide en frases completas (no en los trozos de Whisper), para
+  que los cortes caigan siempre entre frases.
 - **Análisis con IA** del audio completo: lo agrupa en bloques de sentido completo y
   los clasifica. Con duración objetivo, propone qué bloques cortar para llegar a ella.
 - **Sugerencias de edición**: punto de inicio, momentos de mayor impacto y tramos
@@ -20,6 +22,8 @@ escuchando la forma de onda.
 - **Pestaña «Prompt del sistema»**: ver y editar los prompts que se envían a la IA
   (guardar, restaurar el predeterminado, aviso de modificado). Se guardan en
   `~/Library/Application Support/ZCUT/prompts.json` y aplican sin reiniciar.
+  La pestaña se protege con un código que se define la primera vez que se abre; si se
+  olvida, se borra `prompt_code.json` de `~/Library/Application Support/ZCUT`.
 - **Historial** en SQLite, reporte HTML imprimible y exportación a Markdown o texto plano.
 
 ## Requisitos

@@ -4,6 +4,8 @@ carpeta de soporte de la app. Solo se guardan los prompts modificados.
 
 No importa tkinter ni la interfaz: lo usan tanto los servicios como la pestaña
 "Prompt del sistema"."""
+import hashlib
+import hmac
 import json
 import os
 import string
@@ -125,3 +127,52 @@ def reset(key):
     data = _load()
     if data.pop(key, None) is not None:
         _write(data)
+
+
+# ── código para ajustar los prompts ──────────────────────────────────────────
+# Evita que alguien cambie los prompts por accidente o sin permiso desde la
+# app. Se define la primera vez que se abre la pestaña. Solo se guarda su
+# huella (PBKDF2 con sal), nunca el código.
+
+CODE_MIN = 4
+_CODE_ROUNDS = 200_000
+
+
+def _code_path():
+    import providers
+    return os.path.join(providers._support_dir(), "prompt_code.json")
+
+
+def _code_hash(code, salt):
+    return hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), salt, _CODE_ROUNDS).hex()
+
+
+def has_code():
+    try:
+        with open(_code_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return bool(d.get("hash") and d.get("salt"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_code(code):
+    """Define o cambia el código. Devuelve (ok, mensaje)."""
+    if len(code) < CODE_MIN:
+        return False, f"El código debe tener al menos {CODE_MIN} caracteres."
+    salt = os.urandom(16)
+    path = _code_path()
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"salt": salt.hex(), "hash": _code_hash(code, salt)}, f)
+    os.replace(path + ".tmp", path)
+    return True, ""
+
+
+def check_code(code):
+    try:
+        with open(_code_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return hmac.compare_digest(_code_hash(code, bytes.fromhex(d["salt"])), d["hash"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
