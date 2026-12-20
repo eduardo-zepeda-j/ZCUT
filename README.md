@@ -13,8 +13,13 @@ escuchando la forma de onda.
   prescindibles, con el tiempo que ahorran.
 - **Forma de onda interactiva** coloreada por clasificación, con reproductor:
   seleccionar un tramo, escucharlo y **probar el corte** antes de hacerlo.
+- **Cortes que respiran**: al exportar el audio o la edición para Logic Pro, cada corte
+  se mueve a la pausa real más cercana y deja un poco de aire entre frases.
 - **Tabla de segmentos** con filtros por clasificación y por sugerencia, y búsqueda
   (sin distinguir acentos).
+- **Pestaña «Prompt del sistema»**: ver y editar los prompts que se envían a la IA
+  (guardar, restaurar el predeterminado, aviso de modificado). Se guardan en
+  `~/Library/Application Support/ZCUT/prompts.json` y aplican sin reiniciar.
 - **Historial** en SQLite, reporte HTML imprimible y exportación a Markdown o texto plano.
 
 ## Requisitos
@@ -35,7 +40,8 @@ pip install -r requirements.txt
 python3 gui.py
 ```
 
-Después puedes abrirla con doble clic en **ZCUT.app** (debe quedarse dentro de
+Los lanzadores (`ZCUT.app` y `Abrir ZCUT.command`) usan el `.venv` si existe y
+funciona; si no, el `python3` del sistema. Después puedes abrirla con doble clic en **ZCUT.app** (debe quedarse dentro de
 la carpeta del proyecto; puedes arrastrarla al Dock) o en `Abrir ZCUT.command`.
 El ícono está en la carpeta `icono/`.
 
@@ -86,6 +92,7 @@ main.py                         Orquestador del proceso
 db.py, schema.sql               SQLite
 services/whisper/               Transcripción (MLX Whisper)
 services/llm/llm_service.py     Clasificación y edición con IA
+services/llm/prompt_store.py    Prompts editables (predeterminados + ediciones guardadas)
 services/llm/api_providers.py   Llamadas a Claude (SDK oficial), OpenAI y Gemini
 ```
 

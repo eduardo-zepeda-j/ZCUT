@@ -27,6 +27,8 @@ import suggestions as sugg_mod
 import providers
 from waveform import WaveformPanel
 from main import main_pipeline
+from services.llm import llm_service as _llm_service   # registra los prompts editables
+from services.llm import prompt_store
 
 # ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -316,6 +318,9 @@ class ZCutApp:
         self._stat_vars = {}
         self._spinner_idx = 0
         self._header_kind, self._header_text = "ready", None
+        self._active_tab = "analisis"          # "analisis" | "prompt"
+        self._prompt_key = prompt_store.keys()[0]
+        self._prompt_drafts = {}               # texto sin guardar por prompt
 
         result = self._detect_models()
         self._llm_models        = result["display_names"]
@@ -580,6 +585,17 @@ class ZCutApp:
         tk.Label(title, text="Transcripción y edición con IA", font=F(8), fg=TEXT3,
                  bg=BG).pack(anchor="w")
 
+        # Selector de pestañas: vista actual / prompt del sistema
+        tabs = tk.Frame(hdr, bg=BG)
+        tabs.pack(side="left", padx=(40, 0))
+        self._tab_pills = {}
+        for name, label in (("analisis", "Análisis"), ("prompt", "Prompt del sistema")):
+            pill = Pill(tabs, label, lambda n=name: self._show_tab(n), outer=BG,
+                        bg=PANEL2, fg=TEXT2, hover_bg=BORDER, hover_fg=TEXT,
+                        font=F(9, "bold"), padx=18, pady=8)
+            pill.pack(side="left", padx=(0, 8))
+            self._tab_pills[name] = pill
+
         hdr_right = tk.Frame(hdr, bg=BG)
         hdr_right.pack(side="right", padx=(0, 26))
         is_dark = THEME.get("NAME") == "dark"
@@ -609,6 +625,169 @@ class ZCutApp:
         self._build_sidebar(sidebar)
         self._build_content(content)
         self._set_header(self._header_kind, self._header_text)
+
+        self._body_view = body
+        self._prompt_view = tk.Frame(self.root, bg=BG)
+        self._build_prompt_tab(self._prompt_view)
+        self._show_tab(self._active_tab)
+
+    # ── Pestañas ─────────────────────────────────────────────────────────────
+
+    def _show_tab(self, name):
+        if name != "prompt":
+            self._capture_prompt_draft()
+        self._active_tab = name
+        for n, pill in self._tab_pills.items():
+            if n == name:
+                pill.set_colors(BLUE, ON_ACCENT, BLUE_DIM, ON_ACCENT)
+            else:
+                pill.set_colors(PANEL2, TEXT2, BORDER, TEXT)
+        if name == "prompt":
+            self._body_view.pack_forget()
+            self._prompt_view.pack(fill="both", expand=True)
+        else:
+            self._prompt_view.pack_forget()
+            self._body_view.pack(fill="both", expand=True)
+
+    # ── Pestaña "Prompt del sistema" ──────────────────────────────────────────
+
+    def _build_prompt_tab(self, p):
+        PADX = 26
+        wrap = tk.Frame(p, bg=BG, padx=PADX)
+        wrap.pack(fill="both", expand=True, pady=(18, 18))
+
+        tk.Label(wrap, text="Prompt del sistema", font=F(14, "bold"), fg=TEXT, bg=BG,
+                 anchor="w").pack(fill="x")
+        tk.Label(wrap, text="Estos son los textos que se envían a la IA al analizar. Puedes "
+                 "editarlos; el cambio se aplica en el siguiente análisis, sin reiniciar la app.",
+                 font=F(9), fg=TEXT3, bg=BG, anchor="w", justify="left").pack(fill="x", pady=(2, 12))
+
+        # Selector de prompt
+        sel = tk.Frame(wrap, bg=BG)
+        sel.pack(fill="x", pady=(0, 10))
+        self._prompt_pills = {}
+        for k in prompt_store.keys():
+            pill = Pill(sel, prompt_store.info(k)["nombre"], lambda k=k: self._select_prompt(k),
+                        outer=BG, bg=PANEL2, fg=TEXT2, hover_bg=BORDER, hover_fg=TEXT,
+                        font=F(9, "bold"), padx=14, pady=7)
+            pill.pack(side="left", padx=(0, 8))
+            self._prompt_pills[k] = pill
+
+        # Descripción y estado
+        info = tk.Frame(wrap, bg=BG)
+        info.pack(fill="x", pady=(0, 10))
+        self._prompt_status = Pill(info, "Original", outer=BG, bg=GREEN_BG, fg=GREEN_TEXT,
+                                   font=F(8, "bold"), padx=12, pady=5)
+        self._prompt_status.pack(side="right", padx=(12, 0))
+        self._prompt_desc = tk.Label(info, text="", font=F(9), fg=TEXT2, bg=BG, anchor="w",
+                                     justify="left", wraplength=1300)
+        self._prompt_desc.pack(side="left", fill="x", expand=True)
+
+        # Editor con scroll dentro de una tarjeta redondeada
+        card = Card(wrap, fill=PANEL, outer=BG, radius=18, padx=14, pady=12,
+                    border=BORDER, stretch=True)
+        card.pack(fill="both", expand=True)
+        vsb = ttk.Scrollbar(card.body, orient="vertical", style="Dark.Vertical.TScrollbar")
+        vsb.pack(side="right", fill="y")
+        self._prompt_text = tk.Text(
+            card.body, wrap="word", font=F(10), bg=PANEL, fg=TEXT, insertbackground=TEXT,
+            selectbackground=SEL_BG, selectforeground=TEXT, relief="flat", bd=0,
+            highlightthickness=0, undo=True, padx=6, pady=4, yscrollcommand=vsb.set)
+        self._prompt_text.pack(side="left", fill="both", expand=True)
+        vsb.config(command=self._prompt_text.yview)
+        self._prompt_text.bind("<KeyRelease>", lambda e: self._prompt_changed(), add="+")
+        self._prompt_text.bind("<<Paste>>", lambda e: self.root.after(1, self._prompt_changed), add="+")
+        self._prompt_text.bind("<<Cut>>", lambda e: self.root.after(1, self._prompt_changed), add="+")
+
+        # Botones y mensaje
+        bar = tk.Frame(wrap, bg=BG)
+        bar.pack(fill="x", pady=(12, 0))
+        self._prompt_save_btn = Pill(bar, "Guardar", self._save_prompt, outer=BG, bg=BLUE,
+                                     fg=ON_ACCENT, hover_bg=BLUE_DIM, font=F(9, "bold"),
+                                     padx=22, pady=8)
+        self._prompt_save_btn.pack(side="left")
+        Pill(bar, "Restaurar predeterminado", self._reset_prompt, outer=BG, bg=PANEL2,
+             fg=TEXT, hover_bg=BORDER, font=F(9, "bold"), padx=18, pady=8,
+             border=BORDER).pack(side="left", padx=(10, 0))
+        self._prompt_msg = tk.Label(bar, text="", font=F(9), fg=TEXT3, bg=BG, anchor="w",
+                                    justify="left", wraplength=900)
+        self._prompt_msg.pack(side="left", padx=(16, 0), fill="x", expand=True)
+
+        self._load_prompt_into_editor(self._prompt_key)
+
+    def _prompt_baseline(self, key):
+        """Texto vigente guardado (o el predeterminado) de un prompt."""
+        return prompt_store.saved_text(key) or prompt_store.default(key)
+
+    def _capture_prompt_draft(self):
+        """Guarda como borrador el texto del editor si difiere de lo guardado."""
+        try:
+            text = self._prompt_text.get("1.0", "end-1c")
+        except (AttributeError, tk.TclError):
+            return
+        if text != self._prompt_baseline(self._prompt_key):
+            self._prompt_drafts[self._prompt_key] = text
+        else:
+            self._prompt_drafts.pop(self._prompt_key, None)
+
+    def _select_prompt(self, key):
+        if key == self._prompt_key:
+            return
+        self._capture_prompt_draft()
+        self._load_prompt_into_editor(key)
+
+    def _load_prompt_into_editor(self, key):
+        self._prompt_key = key
+        txt = self._prompt_text
+        txt.delete("1.0", "end")
+        txt.insert("1.0", self._prompt_drafts.get(key, self._prompt_baseline(key)))
+        txt.edit_reset()
+        txt.yview_moveto(0)
+        for k, pill in self._prompt_pills.items():
+            if k == key:
+                pill.set_colors(BLUE, ON_ACCENT, BLUE_DIM, ON_ACCENT)
+            else:
+                pill.set_colors(PANEL2, TEXT2, BORDER, TEXT)
+        self._prompt_desc.config(text=prompt_store.info(key)["descripcion"])
+        self._prompt_msg.config(text="", fg=TEXT3)
+        self._prompt_changed()
+
+    def _prompt_changed(self):
+        """Actualiza el indicador: original / modificado / cambios sin guardar."""
+        key = self._prompt_key
+        text = self._prompt_text.get("1.0", "end-1c")
+        dirty = text != self._prompt_baseline(key)
+        if dirty:
+            self._prompt_status.config(text="Cambios sin guardar", fg=YELLOW_TEXT, bg=YELLOW_BG)
+        elif prompt_store.is_modified(key):
+            self._prompt_status.config(text="Modificado", fg=SKY, bg=SKY_BG)
+        else:
+            self._prompt_status.config(text="Original", fg=GREEN_TEXT, bg=GREEN_BG)
+
+    def _save_prompt(self):
+        key = self._prompt_key
+        text = self._prompt_text.get("1.0", "end-1c")
+        ok, msg = prompt_store.save(key, text)
+        if not ok:
+            self._prompt_msg.config(text="No se guardó. " + msg, fg=RED_TEXT)
+            return
+        self._prompt_drafts.pop(key, None)
+        self._prompt_msg.config(text="Guardado. Se usará en el próximo análisis.", fg=GREEN_TEXT)
+        self._prompt_changed()
+
+    def _reset_prompt(self):
+        key = self._prompt_key
+        if not (prompt_store.is_modified(key) or
+                self._prompt_text.get("1.0", "end-1c") != prompt_store.default(key)):
+            self._prompt_msg.config(text="Ya es el prompt predeterminado.", fg=TEXT3)
+            return
+        if not messagebox.askyesno("Restaurar predeterminado",
+                                   "¿Restaurar el prompt original? Se perderá tu versión editada."):
+            return
+        prompt_store.reset(key)
+        self._prompt_drafts.pop(key, None)
+        self._load_prompt_into_editor(key)
+        self._prompt_msg.config(text="Prompt restaurado al predeterminado.", fg=GREEN_TEXT)
 
     # Estados del indicador del encabezado (colores del tema activo)
     def _set_header(self, kind, text=None):
@@ -735,7 +914,7 @@ class ZCutApp:
         self.plain_btn.config_state("disabled")
         self.cut_audio_btn = RoundedButton(
             self.export_row, "✂  Audio recortado", self._export_cut_audio, 140, 38,
-            bg_color=PINK, bg_hover=BLUE, fg_color=ON_ACCENT, font_size=9,
+            bg_color=ACCENT2, bg_hover=ACCENT2_HOVER, fg_color=ON_ACCENT2, font_size=9,
             font_weight="bold", parent_bg=BG)
         self.cut_audio_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
         self.cut_audio_btn.config_state("disabled")
@@ -1588,14 +1767,14 @@ class ZCutApp:
             s0 = _fmt_time(seg["start_time"]); s1 = _fmt_time(seg["end_time"])
             cls = seg.get("classification","PENDING")
             conf = _fmt_conf(seg.get("llm_confidence"))
-            bg = {"RELEVANT":"#052E16","REDUNDANT":"#450A0A","CONTEXTUAL":"#422006"}.get(cls,"#1E293B")
-            fg2 = {"RELEVANT":GREEN_TEXT,"REDUNDANT":RED_TEXT,"CONTEXTUAL":YELLOW_TEXT}.get(cls,"#94A3B8")
+            bg = {"RELEVANT":"#052E16","REDUNDANT":"#450A0A","CONTEXTUAL":"#422006"}.get(cls,"#2A2540")
+            fg2 = {"RELEVANT":GREEN_TEXT,"REDUNDANT":RED_TEXT,"CONTEXTUAL":YELLOW_TEXT}.get(cls,"#ABA3BC")
             rows += (f'<tr style="background:{bg}">'
                      f'<td style="color:{fg2};font-weight:bold;white-space:nowrap">{s0} – {s1}</td>'
-                     f'<td style="color:#F8FAFC">{_esc(seg["text"].strip())}</td>'
+                     f'<td style="color:#F8F2E6">{_esc(seg["text"].strip())}</td>'
                      f'<td style="color:{fg2};font-weight:bold">{cls}</td>'
                      f'<td style="color:{fg2}">{conf}</td>'
-                     f'<td style="color:#94A3B8">{_esc(seg.get("llm_reasoning") or "")}</td></tr>\n')
+                     f'<td style="color:#ABA3BC">{_esc(seg.get("llm_reasoning") or "")}</td></tr>\n')
         import html as _h
         sg = result.get("suggestions") or {}
         sugg_html = ""
@@ -1611,30 +1790,30 @@ class ZCutApp:
                      f"{_h.escape(m.get('razon') or '')}")
             src = "IA" if sg.get("fuente") == "ia" else "Estimación automática"
             sugg_html = (f"<h2>Sugerencias de edición <span class='src'>{src}</span></h2><div class='cards'>"
-                         f"<div class='card'><h3 style='color:#3B82F6'>▶ Punto de inicio</h3>{ini_html}</div>"
-                         f"<div class='card'><h3 style='color:#FBBF24'>★ Mayor impacto</h3><ul>{imp}</ul></div>"
+                         f"<div class='card'><h3 style='color:#9B6BFF'>▶ Punto de inicio</h3>{ini_html}</div>"
+                         f"<div class='card'><h3 style='color:#F2B441'>★ Mayor impacto</h3><ul>{imp}</ul></div>"
                          f"<div class='card'><h3 style='color:#FCA5A5'>✕ Prescindibles · ahorra "
                          f"{_fmt_time(sg.get('ahorro',0))}</h3><ul>{pre}</ul></div></div>")
         html = f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <title>ZCUT – Reporte</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap');
-body{{font-family:Inter,sans-serif;font-size:11pt;background:#0F172A;color:#F8FAFC;padding:24px;margin:0}}
-h1{{color:#3B82F6;margin:0 0 4px 0;font-size:18pt}}
-.meta{{color:#64748B;font-size:10pt;margin-bottom:20px}}
+body{{font-family:Inter,sans-serif;font-size:11pt;background:#15121F;color:#F8F2E6;padding:24px;margin:0}}
+h1{{color:#9B6BFF;margin:0 0 4px 0;font-size:18pt}}
+.meta{{color:#ABA3BC;font-size:10pt;margin-bottom:20px}}
 table{{width:100%;border-collapse:collapse;font-size:10pt}}
-th{{background:#1E293B;color:#64748B;padding:10px 8px;text-align:left;font-weight:600;border-bottom:1px solid #334155}}
-td{{padding:8px;border-bottom:1px solid #1E293B;vertical-align:top}}
-.sum{{margin-top:20px;padding:12px;background:#111827;border-radius:8px;color:#CBD5E1}}
-.pb{{margin-top:16px;padding:10px 24px;background:#3B82F6;color:white;border:none;border-radius:6px;font-size:11pt;cursor:pointer;font-family:inherit}}
+th{{background:#2A2540;color:#ABA3BC;padding:10px 8px;text-align:left;font-weight:600;border-bottom:1px solid #3F3859}}
+td{{padding:8px;border-bottom:1px solid #2A2540;vertical-align:top}}
+.sum{{margin-top:20px;padding:12px;background:#1E1A2B;border-radius:8px;color:#E6DCC8}}
+.pb{{margin-top:16px;padding:10px 24px;background:#9B6BFF;color:white;border:none;border-radius:6px;font-size:11pt;cursor:pointer;font-family:inherit}}
 @media print{{.np{{display:none}}}}
-h2{{font-size:12pt;color:#CBD5E1;margin:8px 0 10px}}
+h2{{font-size:12pt;color:#E6DCC8;margin:8px 0 10px}}
 h3{{font-size:9pt;margin:0 0 8px;letter-spacing:.04em}}
-.src{{font-size:8pt;background:#1D4ED8;color:#fff;padding:1px 6px;border-radius:4px;margin-left:6px;vertical-align:middle}}
+.src{{font-size:8pt;background:#6B3FD4;color:#fff;padding:1px 6px;border-radius:4px;margin-left:6px;vertical-align:middle}}
 .cards{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:22px}}
-.card{{background:#111827;border:1px solid #334155;border-radius:8px;padding:12px;font-size:10pt;color:#CBD5E1}}
+.card{{background:#1E1A2B;border:1px solid #3F3859;border-radius:8px;padding:12px;font-size:10pt;color:#E6DCC8}}
 .card ul{{margin:0;padding-left:16px}} .card li{{margin-bottom:6px}}
-.big{{font-size:20pt;font-weight:600;color:#3B82F6}} .dim{{color:#64748B}}
+.big{{font-size:20pt;font-weight:600;color:#9B6BFF}} .dim{{color:#ABA3BC}}
 </style></head><body>
 <h1>ZCUT — Reporte</h1>
 <div class="meta">Archivo: <strong>{_esc(result.get("filename",""))}</strong> &nbsp;|&nbsp;
@@ -1714,7 +1893,6 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
         except Exception as e:
             messagebox.showerror("Audio recortado", str(e)); return
         remove = ax.cut_ranges(segs, lambda s: id(s) in cut_ids, src_dur)
-        keep = ax.keep_ranges(remove, src_dur)
 
         self.cut_audio_btn.config_state("disabled")
         self.progress_bar["value"] = 0
@@ -1723,6 +1901,8 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
 
         def work():
             try:
+                # Mover cada corte a la pausa real más cercana, dejando aire
+                keep = ax.keep_ranges(ax.breathe(src, remove, src_dur), src_dur)
                 box["res"] = ax.export(src, dst, keep,
                                        progress=lambda f: box.__setitem__("p", f))
             except Exception as e:
@@ -1785,6 +1965,11 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
             filetypes=[("Final Cut Pro XML", "*.fcpxml")])
         if not dst:
             return
+        if remove:   # mover cada corte a la pausa real más cercana, dejando aire
+            self._set_status("Ajustando los cortes a las pausas del audio…")
+            self.root.update_idletasks()
+            remove = ax.breathe(src, remove, info["duration"])
+            keep = ax.keep_ranges(remove, info["duration"])
         try:
             out = fx.write(dst, src, keep, info, title,
                            fx.suggestion_markers(result.get("suggestions") or self._suggestions))
@@ -2119,6 +2304,7 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
             return
         new = "light" if THEME.get("NAME") == "dark" else "dark"
         ui.save_settings(theme=new)
+        self._capture_prompt_draft()   # conservar el texto sin guardar del editor
         state = dict(
             audio=self.audio_path, result=self._last_result,
             wave_path=self.wave.path, wave_title=self.wave.title_lbl.cget("text"),

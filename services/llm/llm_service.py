@@ -7,6 +7,8 @@ import tempfile
 import time
 from typing import List, Dict, Optional
 
+from . import prompt_store
+
 LLM_TIMEOUT = 900
 API_MODEL_TYPES = ("anthropic_api", "openai_api", "gemini_api")   # modelos por API key
 
@@ -39,34 +41,6 @@ except ImportError:
     HAS_BOTO3 = False
 
 
-SYSTEM_PROMPT = """Eres un editor de contenido experto y productor audiovisual. Tu tarea es analizar una transcripción y clasificar cada segmento según su importancia para decidir qué se puede recortar y qué debe conservarse.
-
-DATOS DEL PROYECTO:
-- Duración actual del audio: {actual_duration}
-- Duración objetivo: {target_minutes} minutos
-- Total de segmentos a clasificar: {num_segments}
-
-INSTRUCCIONES — Sigue estos pasos:
-
-PASO 1 — Lee todos los segmentos en orden para comprender el contexto completo:
-Lee la transcripción completa para identificar el tema central, los argumentos principales y la estructura narrativa. Durante la lectura, presta atención a cómo se relaciona cada segmento con los que le preceden y siguen: ¿este segmento introduce un tema nuevo, desarrolla lo anterior, hace una transición, concluye una idea, o se desvía? Comprende la función de cada segmento dentro del flujo narrativo antes de clasificar.
-
-PASO 2 — Clasifica cada segmento usando estas categorías. Sé crítico y objetivo: no todo el contenido es importante.
-
-RELEVANT → Contenido medular que no puede eliminarse. Incluye: tesis principal, argumentos clave, datos críticos, conclusiones, decisiones, acción requerida, ideas que hacen avanzar el tema central. Si al quitar este segmento el mensaje principal se pierde o una línea argumental se rompe, es RELEVANT. Sé selectivo: solo lo estrictamente necesario.
-
-CONTEXTUAL → Información de soporte útil pero prescindible si es necesario recortar. Incluye: introducciones, transiciones, antecedentes, ejemplos ilustrativos, anécdotas breves, reformulaciones, aclaraciones, contextos históricos. Ayuda a la comprensión pero no es crítica.
-
-REDUNDANT → Contenido eliminable sin pérdida de significado. Incluye: relleno, muletillas, repeticiones, divagaciones, titubeos, autocorrecciones, saludos prolongados, anuncios administrativos, ejemplos excesivos, frases que no aportan información nueva, desviaciones del tema central. Sé minucioso: busca activamente contenido prescindible.
-
-REGLAS DE SALIDA:
-1. Responde ÚNICAMENTE con un array JSON válido. Sin markdown, sin bloques de código, sin explicaciones adicionales.
-2. Cada objeto del array debe tener exactamente: "index" (int), "classification" (string: RELEVANT|CONTEXTUAL|REDUNDANT), "confidence" (float 0-1), "reasoning" (string).
-3. Reasoning debe ser muy conciso (máximo 12 palabras) en español, explicando por qué asignaste esa categoría.
-4. Sé crítico con RELEVANT: solo marca como relevante si es indispensable. Prefiere CONTEXTUAL o REDUNDANT ante la duda.
-5. Ajusta la confianza según tu certeza: 0.9+ para clasificaciones obvias, 0.6-0.8 para casos dudosos.
-6. Distribuye las categorías de forma natural. No fuerces una mayoría de RELEVANT."""
-
 CONTEXT_ANALYSIS_PROMPT = """Eres un editor de contenido experto y productor audiovisual. Tu tarea es analizar una transcripción y extraer su estructura narrativa y temática.
 
 DATOS DEL PROYECTO:
@@ -85,42 +59,6 @@ Lee la transcripción completa y extrae la siguiente información en formato JSO
 
 Responde ÚNICAMENTE con un objeto JSON válido. Sin markdown, sin bloques de código, sin explicaciones adicionales."""
 
-CLASSIFICATION_PROMPT = """Eres un editor de contenido experto y productor audiovisual. Utilizarás un análisis de contexto previamente generado para clasificar cada segmento de la transcripción.
-
-DATOS DEL PROYECTO:
-- Duración actual del audio: {actual_duration}
-- Duración objetivo: {target_minutes} minutos
-- Total de segmentos a clasificar: {num_segments}
-
-ANÁLISIS DE CONTEXTO PREVIO:
-{topic_analysis}
-
-INSTRUCCIONES:
-
-Usa el análisis de contexto anterior como guía. Cada segmento debe clasificarse considerando:
-- Su relación con el tema central (main_topic)
-- Su contribución a los argumentos clave (key_arguments)
-- Su función dentro de la estructura narrativa
-- Cómo se conecta con los segmentos vecinos (¿introduce, desarrolla, transiciona o divaga?)
-
-Sé crítico: no forces mayoría de RELEVANT. Si un segmento no es indispensable, márcalo como CONTEXTUAL o REDUNDANT.
-
-Categorías:
-
-RELEVANT → Contenido medular que no puede eliminarse. Sé muy selectivo.
-
-CONTEXTUAL → Información de soporte útil pero prescindible. Incluye: transiciones, antecedentes, ejemplos, reformulaciones.
-
-REDUNDANT → Contenido eliminable sin pérdida de significado. Incluye: relleno, muletillas, repeticiones, divagaciones, desviaciones del tema central.
-
-REGLAS DE SALIDA:
-1. Responde ÚNICAMENTE con un array JSON válido. Sin markdown, sin bloques de código, sin explicaciones adicionales.
-2. Cada objeto del array debe tener exactamente: "index" (int), "classification" (string: RELEVANT|CONTEXTUAL|REDUNDANT), "confidence" (float 0-1), "reasoning" (string).
-3. Reasoning debe ser muy conciso (máximo 12 palabras) en español.
-4. Sé crítico con RELEVANT: ante la duda, prefiere CONTEXTUAL.
-5. Ajusta la confianza según tu certeza: 0.9+ para clasificaciones obvias, 0.6-0.8 para casos dudosos."""
-
-
 def _fmt_dur(sec: float) -> str:
     m = int(sec // 60)
     s = int(sec % 60)
@@ -129,6 +67,7 @@ def _fmt_dur(sec: float) -> str:
 
 # ── Claude (vía Claude Code CLI, usa tu cuenta de Claude, sin API key) ─────────
 
+PAUSE_MARK = 0.7                 # silencio mínimo (s) que se le señala al modelo como "(pausa Ns)"
 CLAUDE_TIMEOUT = 600             # segundos por llamada (la edición completa va en una sola); luego se reintenta una vez
 
 
@@ -166,34 +105,50 @@ def find_claude_cli() -> Optional[str]:
     return None
 
 
-CLAUDE_EDIT_PROMPT = """Eres un editor audiovisual experto. Vas a editar la transcripción de un audio para decidir qué se conserva y qué se recorta.
+CLAUDE_EDIT_PROMPT = """Vas a editar un audio hablado (una prédica, una charla, una clase o una entrevista) a partir de su transcripción, decidiendo qué se conserva y qué se recorta.
+
+Tu plan se aplica directamente al audio: cada bloque que marques para cortar se elimina y lo que queda se une tal cual. El oyente escuchará la última palabra anterior al corte seguida de la primera palabra posterior, así que el resultado debe sonar como si la persona lo hubiera dicho así, de corrido, sin que se note que falta algo.
 
 DATOS:
 - Duración actual: {actual_duration}
 - Segmentos: {num_segments} (índices 0 a {last_index})
 {goal}
 
+CÓMO LEER LA TRANSCRIPCIÓN:
+- Cada línea es un segmento de Whisper: [índice], minuto:segundo de inicio y texto. Los segmentos NO son frases: Whisper parte el audio cada pocos segundos, muchas veces a mitad de una frase.
+- La transcripción es automática y tiene errores de palabras y de puntuación. Guíate por el sentido, no por la palabra exacta.
+- "(pausa Ns)" al inicio de una línea significa que antes de ese segmento hubo N segundos de silencio. Son los mejores lugares para cortar, porque ahí la unión no se nota.
+
 CÓMO TRABAJAR:
-1. Lee la transcripción COMPLETA antes de decidir. Identifica el tema central, la estructura (apertura, desarrollo, ilustraciones, aplicación, cierre) y el hilo argumental.
-2. Agrupa los segmentos en BLOQUES de sentido completo: una idea, una lectura, una anécdota, una explicación, una transición, un anuncio. Whisper corta las frases en pedazos; un bloque nunca debe empezar ni terminar a mitad de una frase. Lo normal son bloques de entre 3 y 40 segmentos.
+1. Lee la transcripción COMPLETA antes de decidir. Identifica el tema central y el recorrido del mensaje (apertura, puntos del desarrollo, ilustraciones, aplicación, cierre) y anótalo en "estructura". Ese esquema es tu guía para saber qué sostiene el mensaje y qué es accesorio.
+2. Agrupa los segmentos en BLOQUES de sentido completo: una idea, una lectura, una anécdota, una explicación, una transición, un anuncio. Lo normal son bloques de entre 3 y 40 segmentos.
+   - Un bloque empieza en un segmento que arranca una frase y termina en un segmento que la cierra. Lo sabes porque el segmento anterior termina en punto, interrogación o exclamación, o porque hay una pausa.
+   - Si la idea cambia a mitad de un segmento, lleva el límite al inicio de frase más cercano, aunque el bloque se quede con unas palabras de más o de menos. Es preferible a partir una frase.
+   - No partas una lectura, una cita, una lista ni una historia: van enteras en un mismo bloque.
 3. Clasifica cada bloque:
    - RELEVANT: medular; si se quita, el mensaje principal se pierde o el argumento se rompe (tesis, puntos clave, textos centrales, conclusión, llamado final).
    - CONTEXTUAL: apoya y ayuda a entender, pero se puede quitar si hace falta tiempo (introducciones, ejemplos, ilustraciones, contexto, reformulaciones).
    - REDUNDANT: se quita sin perder nada (repeticiones, divagaciones, titubeos, autocorrecciones, relleno, anuncios administrativos, saludos largos).
+   Clasifica por lo que el bloque aporta al mensaje, no por lo bien dicho que esté. Si una idea se explica dos veces, conserva la versión más clara y marca la otra como REDUNDANT.
 4. Si hay duración objetivo, decide qué bloques cortar ("cortar": true) para llegar a ella:
-   - Corta bloques COMPLETOS. Prefiere pocos cortes grandes y limpios a muchos cortes pequeños.
-   - Orden de preferencia: REDUNDANT, luego CONTEXTUAL menos valioso. No cortes RELEVANT salvo que sea imposible llegar de otra forma.
-   - El audio que queda debe escucharse natural: sin frases huérfanas, sin preguntas cuya respuesta se cortó, sin referencias a algo que ya no está, con transiciones que tengan sentido.
+   - Corta bloques COMPLETOS. Prefiere pocos cortes grandes y limpios a muchos cortes pequeños: cada corte es un riesgo de que se note la edición.
+   - Orden de preferencia: REDUNDANT, luego el CONTEXTUAL menos valioso. No cortes RELEVANT salvo que sea imposible llegar de otra forma.
    - Conserva la apertura del tema y el cierre o conclusión.
+   - No dejes islas: un tramo conservado de menos de 20 segundos entre dos cortes suena entrecortado. Córtalo también o conserva alguno de sus vecinos.
    - Duración de un bloque = minuto de inicio del primer segmento del bloque SIGUIENTE − minuto de inicio de su primer segmento. Suma las duraciones de los bloques cortados para comprobar que llegas al objetivo.
-5. Como editor, sugiere además (con o sin duración objetivo):
+5. Revisa cada unión antes de responder. Para cada corte, lee seguidas la última línea conservada antes del corte y la primera línea conservada después, como las oirá el oyente:
+   - Deben poder leerse una tras otra con sentido, y las dos deben ser frases completas.
+   - Lo que sigue al corte no puede depender de lo cortado: no puede empezar con un conector que apunte a lo eliminado ("entonces", "por eso", "y", "pero", "como les decía", "eso mismo"), responder a una pregunta que ya no está, ni mencionar a alguien o algo que solo se presentó en lo cortado.
+   - Si una unión falla, mueve el límite del bloque al inicio de frase anterior o siguiente, corta también la frase que quedó huérfana, o conserva el bloque. Entre dos límites igual de buenos, elige el que tiene pausa.
+6. Como editor, sugiere además (con o sin duración objetivo):
    - "inicio_sugerido": el segmento donde conviene que ARRANQUE la versión editada: donde realmente empieza el contenido, después de saludos, pruebas de sonido, anuncios o preámbulos. Debe ser el inicio de una frase y no dejar al oyente sin contexto.
-   - "momentos_impacto": de 3 a 6 tramos de MAYOR IMPACTO: los que más enganchan, conmueven o se recuerdan (frases memorables, revelaciones, clímax, historias fuertes, llamado final). Útiles como clips o destacados: cada uno de 15 segundos a 2 minutos, que se entienda solo y empiece y termine en frase completa.
-   - "prescindibles": los tramos que se pueden quitar sin afectar el mensaje (relleno, repeticiones, digresiones, anuncios, titubeos), ordenados en el tiempo. Pueden ser partes de un bloque.
+   - "momentos_impacto": de 3 a 6 tramos de MAYOR IMPACTO: los que más enganchan, conmueven o se recuerdan (frases memorables, revelaciones, clímax, historias fuertes, llamado final). Sirven como clips o destacados: cada uno de 15 segundos a 2 minutos, que se entienda solo, sin haber oído lo anterior, y que empiece y termine en frase completa.
+   - "prescindibles": los tramos que se pueden quitar sin afectar el mensaje (relleno, repeticiones, digresiones, anuncios, titubeos), ordenados en el tiempo. Pueden ser partes de un bloque, pero también deben empezar y terminar en frase completa.
 
 FORMATO DE RESPUESTA (solo este JSON, sin texto antes ni después):
 {{
   "tema_central": "una frase",
+  "estructura": ["apertura: de qué trata, en pocas palabras", "punto 1: ...", "cierre: ..."],
   "bloques": [
     {{"desde": 0, "hasta": 12, "clase": "CONTEXTUAL", "confianza": 0.8, "razon": "máximo 15 palabras, en español", "cortar": false}}
   ],
@@ -207,9 +162,56 @@ FORMATO DE RESPUESTA (solo este JSON, sin texto antes ni después):
 }}
 
 REGLAS DEL JSON:
+- Escribe "tema_central" y "estructura" primero: son tu esquema antes de armar los bloques.
 - Los bloques van en orden y cubren TODOS los índices del 0 al {last_index}, sin huecos ni solapes ("desde" de un bloque = "hasta" del anterior + 1).
+- "razon" dice qué contiene el bloque y por qué tiene esa clase, para que quien revise la edición lo entienda sin releer la transcripción.
 - "confianza" de 0 a 1 según tu certeza sobre la clasificación.
 - No uses herramientas ni leas archivos: todo lo necesario está en este mensaje."""
+
+BATCH_SYSTEM_PROMPT = """Eres un editor de audio hablado (prédicas, charlas, clases, entrevistas). Clasificas los segmentos de una transcripción para decidir qué se conserva y qué se puede recortar.
+
+TEMA GENERAL: {tema_general}
+{analisis}
+CATEGORÍAS:
+- RELEVANT: medular; si se quita, el mensaje principal se pierde o el argumento se rompe (tesis, puntos clave, textos centrales, conclusión, llamado final).
+- CONTEXTUAL: apoya y ayuda a entender, pero se puede quitar si hace falta tiempo (introducciones, ejemplos, ilustraciones, contexto, reformulaciones).
+- REDUNDANT: se quita sin perder nada (repeticiones, divagaciones, titubeos, autocorrecciones, relleno, anuncios administrativos, saludos largos).
+
+CRITERIOS:
+- Los segmentos son trozos de pocos segundos, muchas veces cortados a mitad de una frase. Juzga cada uno por la idea de la que forma parte, usando los segmentos vecinos como contexto.
+- Da la misma clasificación a los segmentos seguidos que pertenecen a una misma frase o idea, para que al recortar no queden frases partidas.
+- Sé crítico: solo RELEVANT si es indispensable; ante la duda, CONTEXTUAL.
+
+Responde SOLO con un array JSON. Cada objeto: "index" (int), "classification" (RELEVANT|CONTEXTUAL|REDUNDANT), "confidence" (0-1), "reasoning" (string, máx 12 palabras)."""
+
+# ── Prompts editables desde la pestaña "Prompt del sistema" ───────────────────
+# Las constantes de arriba son el valor predeterminado; get_prompt() devuelve el
+# vigente (editado o predeterminado) en el momento de cada llamada.
+prompt_store.register(
+    "edicion", "Edición completa (Claude y modelos por API)",
+    "Se envía al editar con Claude (cuenta o API key), OpenAI o Gemini: el modelo lee "
+    "toda la transcripción y propone los bloques y qué cortar.", CLAUDE_EDIT_PROMPT)
+prompt_store.register(
+    "contexto", "Análisis de contexto (análisis profundo)",
+    "Primera fase del análisis profundo con modelos locales, LM Studio, nube o Bedrock: "
+    "extrae tema y estructura de la transcripción.", CONTEXT_ANALYSIS_PROMPT)
+prompt_store.register(
+    "lotes", "Clasificación por lotes (modelos locales y Bedrock)",
+    "Se envía con cada lote de segmentos al clasificar con Ollama, LM Studio, nube o Bedrock.",
+    BATCH_SYSTEM_PROMPT)
+
+
+def get_prompt(key):
+    """Prompt vigente: el editado por el usuario o, si no hay (o no se puede
+    formatear), el predeterminado."""
+    return prompt_store.get(key)
+
+
+def _batch_system_prompt(ctx_preview, topic_info):
+    return get_prompt("lotes").format(
+        tema_general=ctx_preview,
+        analisis=f"ANÁLISIS: {topic_info}\n" if topic_info else "")
+
 
 
 def _fmt_clock(sec: float) -> str:
@@ -762,9 +764,13 @@ class LLMClassificationService:
             if progress_callback:
                 progress_callback(pct, msg)
 
-        lines = "\n".join(
-            f"[{k}] {_fmt_clock(s['start_time'])} {s['text'].strip()}" for k, s in enumerate(segments)
-        )
+        def line(k, s):
+            # Silencio antes del segmento: el modelo lo usa para elegir dónde cortar
+            gap = s["start_time"] - segments[k - 1].get("end_time", s["start_time"]) if k else 0
+            pause = f"(pausa {gap:.1f}s) " if gap >= PAUSE_MARK else ""
+            return f"[{k}] {_fmt_clock(s['start_time'])} {pause}{s['text'].strip()}"
+
+        lines = "\n".join(line(k, s) for k, s in enumerate(segments))
         if has_target:
             goal = (
                 f"- Duración objetivo: {_fmt_clock(target_s)} ({target_minutes:g} minutos)\n"
@@ -773,10 +779,10 @@ class LLMClassificationService:
             )
         else:
             goal = "- No hay duración objetivo: clasifica los bloques y deja \"cortar\": false en todos."
-        prompt = CLAUDE_EDIT_PROMPT.format(
+        prompt = get_prompt("edicion").format(
             actual_duration=_fmt_clock(duration), num_segments=total,
             last_index=total - 1, goal=goal,
-        ) + f"\n\nTRANSCRIPCIÓN ({total} segmentos, formato: [índice] minuto:segundo de inicio, texto):\n{lines}"
+        ) + f"\n\nTRANSCRIPCIÓN ({total} segmentos, formato: [índice] minuto:segundo de inicio, (pausa previa si la hay), texto):\n{lines}"
 
         state = {"msg": f"{self._editor_name}: leyendo la transcripción completa y armando la edición"}
         self._wait_cb = lambda sec: prog(60, f"{state['msg']} · {sec // 60}:{sec % 60:02d}")
@@ -1006,16 +1012,7 @@ class LLMClassificationService:
                 for k, s in enumerate(batch, start=batch_start)
             ])
 
-            system = (
-                f"Eres un editor de contenido experto. Clasifica cada segmento como RELEVANT, "
-                f"CONTEXTUAL o REDUNDANT.\n\n"
-                f"TEMA GENERAL: {ctx_preview}\n"
-                + (f"ANÁLISIS: {topic_info}\n" if topic_info else "")
-                + "\nSé crítico: solo RELEVANT si es indispensable. "
-                "Responde SOLO con un array JSON. "
-                'Cada objeto: "index" (int), "classification" (RELEVANT|CONTEXTUAL|REDUNDANT), '
-                '"confidence" (0-1), "reasoning" (string, máx 12 palabras).'
-            )
+            system = _batch_system_prompt(ctx_preview, topic_info)
             user = (
                 f"Clasifica estos segmentos ({batch_start}-{batch_end-1} de {total}):\n\n"
                 f"{batch_json}"
@@ -1058,7 +1055,7 @@ class LLMClassificationService:
 
     def _analyze_context(self, full_context: str, duration: float, target_minutes: float, num_segments: int) -> str:
         truncated = full_context[:8000]
-        system = CONTEXT_ANALYSIS_PROMPT.format(
+        system = get_prompt("contexto").format(
             actual_duration=_fmt_dur(duration),
             target_minutes=f"{target_minutes:.0f}" if target_minutes else "N/A",
             num_segments=num_segments,
@@ -1168,16 +1165,7 @@ class LLMClassificationService:
                     for k in range(batch_end, after_end)
                 )
 
-            system = (
-                f"Eres un editor de contenido experto. Clasifica cada segmento como RELEVANT, "
-                f"CONTEXTUAL o REDUNDANT.\n\n"
-                f"TEMA GENERAL: {ctx_preview}\n"
-                + (f"ANÁLISIS: {topic_info}\n" if topic_info else "")
-                + "\nSé crítico: solo RELEVANT si es indispensable. "
-                "Responde SOLO con un array JSON. "
-                'Cada objeto: "index" (int), "classification" (RELEVANT|CONTEXTUAL|REDUNDANT), '
-                '"confidence" (0-1), "reasoning" (string, máx 12 palabras).'
-            )
+            system = _batch_system_prompt(ctx_preview, topic_info)
 
             user = (
                 f"Clasifica estos segmentos ({batch_start}-{batch_end-1} de {total}):\n\n"
