@@ -22,8 +22,8 @@ CLAUDE.local.md
 AGENTS.md
 
 # ── Datos del usuario (transcripciones, audios, resultados) ────────────────
-audio_resum.db
-audio_resum.db-*
+zcut.db
+zcut.db-*
 *.db
 *.sqlite
 claude_logs/

@@ -64,6 +64,8 @@ import theme as theme_mod
 import ui
 from ui import F, Card, Pill, GradientBar, rounded_entry
 
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icono")
+
 THEME = {}
 
 def apply_theme(name):
@@ -281,14 +283,16 @@ class WaveformCanvas(tk.Canvas):
 
 # ─── main app ────────────────────────────────────────────────────────────────
 
-class AudioResumApp:
+class ZCutApp:
     def __init__(self):
         if HAS_DND:
             self.root = TkinterDnD.Tk()
         else:
             self.root = tk.Tk()
 
-        self.root.title("AUDIO_RESUM")
+        self.root.title("ZCUT")
+        self._logo_img = None
+        self._set_app_icon()
         self.root.minsize(1240, 960)
         self.root.configure(bg=BG)
 
@@ -557,13 +561,22 @@ class AudioResumApp:
         logo.pack(side="left", padx=(26, 0))
         icon = tk.Canvas(logo, width=40, height=40, bg=BG, highlightthickness=0)
         icon.pack(side="left")
-        _rounded_rect(icon, 1, 1, 39, 39, 12, fill=BLUE, outline=BLUE)
-        for i, (hgt, col) in enumerate(zip((10, 20, 14, 24, 12), theme_mod.GRADIENT[1:] + ["#FFFFFF"])):
-            x = 10 + i * 5
-            icon.create_line(x, 20 - hgt / 2, x, 20 + hgt / 2, fill="#FFFFFF" if i % 2 else col,
-                             width=3, capstyle="round")
+        if self._logo_img is None:
+            try:
+                self._logo_img = tk.PhotoImage(
+                    file=os.path.join(ICON_DIR, "zcut_icon_40.png"))
+            except tk.TclError:
+                self._logo_img = False
+        if self._logo_img:
+            icon.create_image(20, 20, image=self._logo_img)
+        else:   # sin el archivo del ícono: logo dibujado
+            _rounded_rect(icon, 1, 1, 39, 39, 12, fill=BLUE, outline=BLUE)
+            for i, (hgt, col) in enumerate(zip((10, 20, 14, 24, 12), theme_mod.GRADIENT[1:] + ["#FFFFFF"])):
+                x = 10 + i * 5
+                icon.create_line(x, 20 - hgt / 2, x, 20 + hgt / 2, fill="#FFFFFF" if i % 2 else col,
+                                 width=3, capstyle="round")
         title = tk.Frame(logo, bg=BG); title.pack(side="left", padx=(12, 0))
-        tk.Label(title, text="AUDIO_RESUM", font=F(14, "bold"), fg=TEXT, bg=BG).pack(anchor="w")
+        tk.Label(title, text="ZCUT", font=F(14, "bold"), fg=TEXT, bg=BG).pack(anchor="w")
         tk.Label(title, text="Transcripción y edición con IA", font=F(8), fg=TEXT3,
                  bg=BG).pack(anchor="w")
 
@@ -1603,7 +1616,7 @@ class AudioResumApp:
                          f"<div class='card'><h3 style='color:#FCA5A5'>✕ Prescindibles · ahorra "
                          f"{_fmt_time(sg.get('ahorro',0))}</h3><ul>{pre}</ul></div></div>")
         html = f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-<title>AUDIO_RESUM – Reporte</title>
+<title>ZCUT – Reporte</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap');
 body{{font-family:Inter,sans-serif;font-size:11pt;background:#0F172A;color:#F8FAFC;padding:24px;margin:0}}
@@ -1623,7 +1636,7 @@ h3{{font-size:9pt;margin:0 0 8px;letter-spacing:.04em}}
 .card ul{{margin:0;padding-left:16px}} .card li{{margin-bottom:6px}}
 .big{{font-size:20pt;font-weight:600;color:#3B82F6}} .dim{{color:#64748B}}
 </style></head><body>
-<h1>AUDIO_RESUM — Reporte</h1>
+<h1>ZCUT — Reporte</h1>
 <div class="meta">Archivo: <strong>{_esc(result.get("filename",""))}</strong> &nbsp;|&nbsp;
 Duración: <strong>{_fmt_time(result.get("duration",0))}</strong> &nbsp;|&nbsp;
 Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
@@ -1636,7 +1649,7 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
 <div class="sum">📊 {result["total"]} segmentos · Duración: {_fmt_time(result.get("duration",0))}</div>
 <button class="np pb" onclick="window.print()">Imprimir / Guardar PDF</button>
 </body></html>"""
-        path = os.path.join(tempfile.gettempdir(), "audio_resum_reporte.html")
+        path = os.path.join(tempfile.gettempdir(), "zcut_reporte.html")
         with open(path,"w",encoding="utf-8") as f: f.write(html)
         webbrowser.open(f"file://{path}")
 
@@ -2083,6 +2096,20 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
         w, h = min(2100, sw - 40), min(1500, sh - 70)
         self.root.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//2 - 15)}")
 
+    # ── ícono de la aplicación ────────────────────────────────────────────────
+
+    def _set_app_icon(self):
+        """Ícono de la ventana y del Dock / barra de tareas."""
+        try:
+            if sys.platform == "win32":
+                self.root.iconbitmap(os.path.join(ICON_DIR, "zcut_icon.ico"))
+            else:
+                self._app_icon = tk.PhotoImage(
+                    file=os.path.join(ICON_DIR, "zcut_icon_1024.png"))
+                self.root.iconphoto(True, self._app_icon)
+        except tk.TclError:
+            pass   # sin ícono: se queda el predeterminado
+
     # ── tema claro / oscuro ───────────────────────────────────────────────────
 
     def _toggle_theme(self):
@@ -2153,4 +2180,4 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
 
 if __name__ == "__main__":
     db.init_db()
-    AudioResumApp().run()
+    ZCutApp().run()

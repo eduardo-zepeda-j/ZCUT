@@ -76,7 +76,7 @@ def build(src_path, keep, info, title, markers=()):
     </asset>
   </resources>
   <library>
-    <event name="AUDIO_RESUM">
+    <event name="ZCUT">
       <project name={quoteattr(title)}>
         <sequence format="r1" duration="{_r(total, rate)}" tcStart="0s" tcFormat="NDF" audioLayout="{layout}" audioRate="{seq_hz}">
           <spine>

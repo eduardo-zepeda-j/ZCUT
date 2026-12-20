@@ -1,4 +1,4 @@
-# 🎧 AUDIO_RESUM — Especificación Técnica (SDD)
+# 🎧 ZCUT — Especificación Técnica (SDD)
 
 ## Goal
 
@@ -127,7 +127,7 @@ Aplicación de escritorio para transcribir audios con Whisper, clasificar segmen
 ## 5. Estructura de Archivos
 
 ```
-AUDIO_RESUM/
+ZCUT/
 ├── gui.py                          # Interfaz gráfica (tkinter + drag & drop + reproductor + timeline)
 ├── db.py                           # SQLite (transcripción + clasificación, WAL mode)
 ├── main.py                         # Orquestador del pipeline + algoritmo de recorte

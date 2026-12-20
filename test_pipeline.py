@@ -99,12 +99,12 @@ def test_gui_imports():
     print("Test: GUI module imports")
     print("=" * 50)
 
-    from gui import AudioResumApp
-    print("Passed: AudioResumApp class importable")
+    from gui import ZCutApp
+    print("Passed: ZCutApp class importable")
 
 
 if __name__ == "__main__":
-    print("AUDIO_RESUM Pipeline Test Suite")
+    print("ZCUT Pipeline Test Suite")
     print("=" * 50)
     test_pipeline_imports()
     test_database()

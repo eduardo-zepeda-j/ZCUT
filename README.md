@@ -1,4 +1,4 @@
-# AUDIO_RESUM
+# ZCUT
 
 Aplicación de escritorio (macOS) para transcribir audios con Whisper, clasificar cada
 tramo con IA (relevante, contextual o redundante) y decidir dónde cortar, viendo y
@@ -35,6 +35,10 @@ pip install -r requirements.txt
 python3 gui.py
 ```
 
+Después puedes abrirla con doble clic en **ZCUT.app** (debe quedarse dentro de
+la carpeta del proyecto; puedes arrastrarla al Dock) o en `Abrir ZCUT.command`.
+El ícono está en la carpeta `icono/`.
+
 ## Modelos de IA
 
 Elige el modelo en **Modelo LLM**. Opciones:
@@ -49,7 +53,7 @@ Elige el modelo en **Modelo LLM**. Opciones:
 ### Dónde se guardan las claves
 
 Las API keys y las credenciales de AWS se guardan en el **Llavero de macOS**
-(servicio `AUDIO_RESUM`), nunca en archivos del proyecto. Se pueden ver o borrar desde
+(servicio `ZCUT`), nunca en archivos del proyecto. Se pueden ver o borrar desde
 la app *Acceso a Llaveros*. Fuera de macOS se usa un archivo con permisos `600` en la
 carpeta de soporte de la app, fuera del repositorio.
 
@@ -60,7 +64,7 @@ con OpenAI), `LM_STUDIO_BASE_URL`, `CLAUDE_CLI_PATH`.
 
 Todo esto se genera en la carpeta del proyecto y está en `.gitignore`:
 
-- `audio_resum.db`: transcripciones, clasificaciones e historial
+- `zcut.db`: transcripciones, clasificaciones e historial
 - `claude_logs/`: cada pedido y respuesta de la IA, para revisión
 - `.waveform_cache/`: formas de onda ya calculadas
 - los archivos de audio y video

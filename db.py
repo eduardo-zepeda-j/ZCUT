@@ -2,7 +2,27 @@ import sqlite3
 import os
 from typing import List, Dict, Optional
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_resum.db")
+_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(_DIR, "zcut.db")
+
+
+def _migrate_legacy_db():
+    """La app se llamaba AUDIO_RESUM: conserva su base de datos con el nombre nuevo."""
+    old = os.path.join(_DIR, "audio_resum.db")
+    if os.path.exists(DB_PATH) or not os.path.exists(old):
+        return
+    try:   # consolidar el WAL antes de mover, para no dejar datos en -wal / -shm
+        c = sqlite3.connect(old)
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.close()
+    except sqlite3.Error:
+        pass
+    for ext in ("", "-wal", "-shm"):
+        if os.path.exists(old + ext):
+            os.rename(old + ext, DB_PATH + ext)
+
+
+_migrate_legacy_db()
 
 
 def get_connection() -> sqlite3.Connection:

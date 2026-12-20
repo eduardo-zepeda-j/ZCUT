@@ -192,10 +192,8 @@ class GradientBar(tk.Canvas):
 # ── preferencias de la app (tema, etc.) ──────────────────────────────────────
 
 def _settings_path():
-    d = (os.path.expanduser("~/Library/Application Support/AUDIO_RESUM")
-         if sys.platform == "darwin" else os.path.join(os.path.expanduser("~"), ".audio_resum"))
-    os.makedirs(d, exist_ok=True)
-    return os.path.join(d, "settings.json")
+    import providers
+    return os.path.join(providers._support_dir(), "settings.json")
 
 
 def load_settings():

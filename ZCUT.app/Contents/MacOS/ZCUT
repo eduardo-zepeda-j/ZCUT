@@ -1,0 +1,29 @@
+#!/bin/zsh
+# Lanzador de ZCUT.app: abre gui.py de la carpeta del proyecto,
+# que es la carpeta donde está este .app.
+
+cd "$(dirname "$0")/../../.." || exit 1
+
+# ffmpeg / ffplay (Homebrew), Python y Claude Code deben estar en el PATH
+export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:$HOME/.local/bin:$PATH"
+
+aviso() {
+    osascript -e "display alert \"ZCUT\" message \"$1\" as critical" >/dev/null 2>&1
+}
+
+if [ ! -f gui.py ]; then
+    aviso "No se encontró gui.py. ZCUT.app debe estar dentro de la carpeta del proyecto."
+    exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+    aviso "No se encontró Python 3. Instálalo desde https://www.python.org"
+    exit 1
+fi
+
+registro="${TMPDIR:-/tmp}/zcut_app.log"
+python3 gui.py >"$registro" 2>&1
+codigo=$?
+if [ $codigo -ne 0 ]; then
+    aviso "La app se cerró con un error (código $codigo). Detalles en: $registro"
+fi
+exit $codigo

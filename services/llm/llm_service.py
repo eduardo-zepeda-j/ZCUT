@@ -660,7 +660,7 @@ class LLMClassificationService:
         # Sin ANTHROPIC_API_KEY para que use la sesión de tu cuenta (no la API de pago).
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         # Carpeta vacía: así Claude Code no carga CLAUDE.md ni archivos del proyecto.
-        workdir = tempfile.mkdtemp(prefix="audio_resum_claude_")
+        workdir = tempfile.mkdtemp(prefix="zcut_claude_")
         cmd = [
             exe, "-p",
             "Sigue las instrucciones del mensaje recibido y responde solo con el JSON pedido.",

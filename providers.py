@@ -1,10 +1,10 @@
 """Proveedores de IA con API key: Claude (Anthropic), OpenAI y Google Gemini.
 
-- Las claves se guardan en el Llavero de macOS (servicio "AUDIO_RESUM"), no en
+- Las claves se guardan en el Llavero de macOS (servicio "ZCUT"), no en
   archivos del proyecto. Fuera de macOS se usa un archivo con permisos 600 en la
   carpeta de soporte de la app.
 - La lista de modelos de cada proveedor (sin secretos) se guarda en
-  ~/Library/Application Support/AUDIO_RESUM/providers.json para no consultarla
+  ~/Library/Application Support/ZCUT/providers.json para no consultarla
   en cada arranque; se actualiza al guardar la clave o con ↻.
 """
 import json
@@ -24,7 +24,8 @@ def _ssl_context():
     except Exception:
         return ssl.create_default_context()
 
-KEYCHAIN_SERVICE = "AUDIO_RESUM"
+KEYCHAIN_SERVICE = "ZCUT"
+LEGACY_KEYCHAIN_SERVICE = "AUDIO_RESUM"   # nombre anterior de la app
 
 PROVIDERS = {
     "anthropic": {
@@ -57,9 +58,14 @@ MODEL_TYPE_TO_PROVIDER = {v["model_type"]: k for k, v in PROVIDERS.items()}
 
 def _support_dir():
     if sys.platform == "darwin":
-        d = os.path.expanduser("~/Library/Application Support/AUDIO_RESUM")
+        base = os.path.expanduser("~/Library/Application Support")
+        d, old = os.path.join(base, "ZCUT"), os.path.join(base, "AUDIO_RESUM")
     else:
-        d = os.path.join(os.path.expanduser("~"), ".audio_resum")
+        home = os.path.expanduser("~")
+        d, old = os.path.join(home, ".zcut"), os.path.join(home, ".audio_resum")
+    if not os.path.exists(d) and os.path.isdir(old):
+        try: os.rename(old, d)   # la app se llamaba AUDIO_RESUM: conservar preferencias
+        except OSError: pass
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -87,9 +93,16 @@ def _write_fallback(data):
 
 def get_key(provider: str) -> str:
     if sys.platform == "darwin":
-        r = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE,
-                            "-a", provider, "-w"], capture_output=True, text=True)
-        return r.stdout.strip() if r.returncode == 0 else ""
+        for service in (KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE):
+            r = subprocess.run(["security", "find-generic-password", "-s", service,
+                                "-a", provider, "-w"], capture_output=True, text=True)
+            key = r.stdout.strip() if r.returncode == 0 else ""
+            if key:
+                if service == LEGACY_KEYCHAIN_SERVICE:   # pasarla al servicio nuevo
+                    try: set_key(provider, key)
+                    except RuntimeError: pass
+                return key
+        return ""
     return _read_fallback().get(provider, "")
 
 
@@ -98,7 +111,7 @@ def set_key(provider: str, key: str):
     if sys.platform == "darwin":
         r = subprocess.run(["security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE,
                             "-a", provider, "-l",
-                            f"AUDIO_RESUM · {PROVIDERS.get(provider, {}).get('name', provider)}",
+                            f"ZCUT · {PROVIDERS.get(provider, {}).get('name', provider)}",
                             "-w", key], capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"No se pudo guardar en el Llavero: {r.stderr.strip()}")
@@ -108,8 +121,9 @@ def set_key(provider: str, key: str):
 
 def delete_key(provider: str):
     if sys.platform == "darwin":
-        subprocess.run(["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE,
-                        "-a", provider], capture_output=True)
+        for service in (KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE):
+            subprocess.run(["security", "delete-generic-password", "-s", service,
+                            "-a", provider], capture_output=True)
     else:
         d = _read_fallback(); d.pop(provider, None); _write_fallback(d)
     cfg = _load_cfg(); cfg.pop(provider, None); _save_cfg(cfg)
