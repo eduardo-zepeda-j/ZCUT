@@ -209,6 +209,16 @@ class RoundedButton(tk.Canvas):
         self._draw()
 
 
+class _MenuEntry:
+    """Entrada de un menú con la misma interfaz de estado que los botones."""
+
+    def __init__(self, menu, index):
+        self.menu, self.index = menu, index
+
+    def config_state(self, state):
+        self.menu.entryconfig(self.index, state="normal" if state == "normal" else "disabled")
+
+
 def secondary_button(parent, text, command, width=140, height=36, outer=None, fg=None,
                      font_size=9, font_weight="normal"):
     """Botón secundario neutro (superficie elevada con borde suave)."""
@@ -602,12 +612,15 @@ class ZCutApp:
         self.theme_btn = Pill(hdr_right, "☀  Modo claro" if is_dark else "☾  Modo oscuro",
                               self._toggle_theme, outer=BG, bg=PANEL2, fg=TEXT,
                               hover_bg=BORDER, font=F(8, "bold"), padx=14, pady=7)
-        self.theme_btn.pack(side="right", padx=(12, 0))
+        self.theme_btn.pack(side="right", padx=(10, 0))
+        self.history_btn = secondary_button(hdr_right, "Historial", self._show_history, 104, 34,
+                                            outer=BG, font_size=8, font_weight="bold")
+        self.history_btn.pack(side="right", padx=(12, 0))
         self.header_status = Pill(hdr_right, "Listo", outer=BG, bg=GREEN_BG, fg=GREEN_TEXT,
                                   font=F(8, "bold"), padx=14, pady=7, minwidth=120)
         self.header_status.pack(side="right", padx=(16, 0))
-        self._waveform = WaveformCanvas(hdr_right, width=220, height=38, bg=BG)
-        self._waveform.pack(side="right")
+        # La onda animada solo aparece mientras se procesa
+        self._waveform = WaveformCanvas(hdr_right, width=180, height=34, bg=BG)
 
         GradientBar(self.root, theme_mod.GRADIENT, height=3).pack(fill="x")
 
@@ -872,7 +885,7 @@ class ZCutApp:
         self._header_kind = kind
         self._header_text = text or {"ready": "Listo", "processing": "Procesando…",
                                      "error": "Error", "cancel": "Cancelado",
-                                     "done": "Completado", "history": "Historial"}[kind]
+                                     "done": "Completado", "history": "Guardado"}[kind]
         fg, bg = {"ready": (GREEN_TEXT, GREEN_BG), "done": (GREEN_TEXT, GREEN_BG),
                   "processing": (YELLOW_TEXT, YELLOW_BG), "cancel": (YELLOW_TEXT, YELLOW_BG),
                   "error": (RED_TEXT, RED_BG), "history": (SKY, SKY_BG)}[kind]
@@ -952,10 +965,17 @@ class ZCutApp:
         self.target_entry.configure(width=6, justify="center")
         tf.pack(side="right")
 
-        DarkCheck(cfg, "Análisis profundo", self.deep_var, bg=PANEL).pack(anchor="w")
-        Pill(cfg, "⚙  Proveedores y API keys", self._show_providers_dialog, outer=PANEL,
-             bg=PANEL, fg=BLUE, hover_bg=PANEL2, font=F(8, "bold"), padx=8, pady=4
-             ).pack(anchor="w", pady=(10, 0))
+        # Opciones de uso poco frecuente: plegadas para no recargar el panel
+        self._adv_btn = Pill(cfg, "", self._toggle_advanced, outer=PANEL, bg=PANEL, fg=TEXT3,
+                             hover_bg=PANEL2, hover_fg=TEXT, font=F(8, "bold"), padx=6, pady=3)
+        self._adv_btn.pack(anchor="w")
+        self._adv_frame = tk.Frame(cfg, bg=PANEL)
+        DarkCheck(self._adv_frame, "Análisis profundo", self.deep_var, bg=PANEL).pack(
+            anchor="w", pady=(8, 0))
+        Pill(self._adv_frame, "⚙  Proveedores y API keys", self._show_providers_dialog,
+             outer=PANEL, bg=PANEL, fg=BLUE, hover_bg=PANEL2, font=F(8, "bold"), padx=8, pady=4
+             ).pack(anchor="w", pady=(8, 0))
+        self._paint_advanced()
 
         # -- Acciones --
         bf = tk.Frame(p, bg=BG)
@@ -971,31 +991,9 @@ class ZCutApp:
         self.transcribe_btn.pack(fill="x", pady=(0, 10))
         self.transcribe_btn.config_state("disabled")
 
-        row_btns = tk.Frame(bf, bg=BG)
-        row_btns.pack(fill="x")
-        row_btns.columnconfigure(0, weight=1, uniform="rb")
-        row_btns.columnconfigure(1, weight=1, uniform="rb")
-        self.history_btn = secondary_button(row_btns, "Historial", self._show_history, 140, 38, outer=BG)
-        self.history_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
-        self.export_btn = secondary_button(row_btns, "Exportar", self._export_transcript, 140, 38, outer=BG)
-        self.export_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
-        self.export_btn.config_state("disabled")
-
-        # Fila: texto plano | audio recortado (oculta mientras se procesa)
+        # Hueco donde aparece «Cancelar» mientras se procesa
         self.export_row = tk.Frame(bf, bg=BG)
         self.export_row.pack(fill="x", pady=(10, 0))
-        self.export_row.columnconfigure(0, weight=1, uniform="ex")
-        self.export_row.columnconfigure(1, weight=1, uniform="ex")
-        self.plain_btn = secondary_button(self.export_row, "Texto plano", self._export_plain_text,
-                                          140, 38, outer=BG)
-        self.plain_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
-        self.plain_btn.config_state("disabled")
-        self.cut_audio_btn = RoundedButton(
-            self.export_row, "✂  Audio recortado", self._export_cut_audio, 140, 38,
-            bg_color=ACCENT2, bg_hover=ACCENT2_HOVER, fg_color=ON_ACCENT2, font_size=9,
-            font_weight="bold", parent_bg=BG)
-        self.cut_audio_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
-        self.cut_audio_btn.config_state("disabled")
 
         self.cancel_btn = RoundedButton(
             bf, "Cancelar", self._cancel_processing, width=300, height=38,
@@ -1003,32 +1001,27 @@ class ZCutApp:
             font_size=9, font_weight="bold", parent_bg=BG)
         # oculto hasta que se procesa
 
-        # -- Estadísticas --
-        self.stats_outer = tk.Frame(p, bg=BG)
-        self.stats_outer.pack(fill="x", pady=(14, 0))
-        self._build_stats()
-
-    def _build_stats(self):
-        for w in self.stats_outer.winfo_children():
-            w.destroy()
-        row = tk.Frame(self.stats_outer, bg=BG)
-        row.pack(fill="x")
         self._stat_vars = {}
-        for i, (lbl, val, color, bg) in enumerate([
-            ("Total",   "—", BLUE,       PANEL),
-            ("Relev.",  "—", GREEN_TEXT, GREEN_BG),
-            ("Redund.", "—", RED_TEXT,   RED_BG),
-        ]):
-            row.columnconfigure(i, weight=1, uniform="stat")
-            card = Card(row, fill=bg, outer=BG, radius=16, padx=8, pady=10)
-            card.grid(row=0, column=i, sticky="nsew",
-                      padx=(0 if i == 0 else 4, 0 if i == 2 else 4))
-            v = tk.StringVar(value=val)
-            self._stat_vars[lbl] = v
-            tk.Label(card.body, textvariable=v, font=F(16, "bold"),
-                     fg=color, bg=bg).pack()
-            tk.Label(card.body, text=lbl, font=F(7, "bold"),
-                     fg=TEXT2, bg=bg).pack()
+
+    def _toggle_advanced(self):
+        self._adv_open = not getattr(self, "_adv_open", False)
+        self._paint_advanced()
+
+    def _paint_advanced(self):
+        is_open = getattr(self, "_adv_open", False)
+        self._adv_btn.config(text=("▾" if is_open else "▸") + "  Opciones avanzadas")
+        if is_open:
+            self._adv_frame.pack(fill="x")
+        else:
+            self._adv_frame.pack_forget()
+
+    def _show_progress(self, on):
+        if on:
+            self.progress_bar["value"] = 0
+            self.progress_bar.pack(fill="x")
+        else:
+            self.progress_bar.pack_forget()
+            self.progress_bar["value"] = 0
 
     def _update_stats(self, result):
         if not self._stat_vars: return
@@ -1052,42 +1045,29 @@ class ZCutApp:
         self.elapsed_label.pack(side="right")
         self.progress_bar = ttk.Progressbar(prog, mode="determinate",
                                              style="Wave.Horizontal.TProgressbar")
-        self.progress_bar.pack(fill="x")
+        # La barra solo se muestra mientras hay algo en curso (_show_progress)
 
         # Filtros: clasificación de la IA y sugerencias de edición, con conteos.
         fb = tk.Frame(p, bg=BG, padx=PADX, pady=14)
         fb.pack(fill="x")
         self._filter_btns = {}
         self._filter_labels = {}
-        GROUPS = [
-            ("Clasificación", [
-                ("Todos",           "TODOS",      ON_ACCENT,   BLUE),
-                ("Relevantes",      "RELEVANT",   GREEN_TEXT,  GREEN_BG),
-                ("Redundantes",     "REDUNDANT",  RED_TEXT,    RED_BG),
-                ("Contextuales",    "CONTEXTUAL", YELLOW_TEXT, YELLOW_BG),
-            ]),
-            ("Sugerencias", [
-                ("▶ Desde el inicio", "FROM_START", SKY,       SKY_BG),
-                ("★ Mayor impacto",   "IMPACT",     GOLD,      GOLD_BG),
-                ("✕ Prescindibles",   "SKIP",       RED_TEXT,  RED_BG),
-                ("✂ Cortes",          "CUT",        TEXT,      PANEL2),
-            ]),
-        ]
-        for g, (caption, items) in enumerate(GROUPS):
-            row = tk.Frame(fb, bg=BG)
-            row.pack(fill="x", pady=(0 if g == 0 else 8, 0))
-            tk.Label(row, text=caption, font=F(8, "bold"), fg=TEXT3, bg=BG,
-                     width=12, anchor="w").pack(side="left")
-            for lbl, val, fg, abg in items:
-                btn = Pill(row, lbl, lambda v=val: self._apply_filter(v), outer=BG,
-                           bg=PANEL, fg=TEXT2, hover_bg=PANEL2, hover_fg=TEXT,
-                           font=F(8, "bold"), padx=14, pady=6)
-                btn.pack(side="left", padx=(0, 8))
-                self._filter_btns[val] = (btn, fg, abg)
-                self._filter_labels[val] = lbl
-            if g == 0:
-                self._build_search(row)
-        self._paint_filters()
+        row = tk.Frame(fb, bg=BG)
+        row.pack(fill="x")
+        for lbl, val, fg, abg in [
+            ("Todos",        "TODOS",      ON_ACCENT,   BLUE),
+            ("Relevantes",   "RELEVANT",   GREEN_TEXT,  GREEN_BG),
+            ("Redundantes",  "REDUNDANT",  RED_TEXT,    RED_BG),
+            ("Contextuales", "CONTEXTUAL", YELLOW_TEXT, YELLOW_BG),
+            ("✂ Cortes",     "CUT",        TEXT,        PANEL2),
+        ]:
+            btn = Pill(row, lbl, lambda v=val: self._apply_filter(v), outer=BG,
+                       bg=PANEL, fg=TEXT2, hover_bg=PANEL2, hover_fg=TEXT,
+                       font=F(8, "bold"), padx=14, pady=6)
+            btn.pack(side="left", padx=(0, 8))
+            self._filter_btns[val] = (btn, fg, abg, (PANEL, TEXT2, PANEL2, TEXT))
+            self._filter_labels[val] = lbl
+        self._build_search(row)
 
         # Resumen (tema central, conteos)
         self.summary_var = tk.StringVar(value="")
@@ -1101,6 +1081,7 @@ class ZCutApp:
 
         # Sugerencias de edición (se muestra cuando hay resultados)
         self._build_suggestions_panel(p)
+        self._paint_filters()
 
         # Forma de onda + reproductor (se muestra al cargar un audio)
         self.wave = WaveformPanel(p, dict(THEME), F, on_seek=self._on_wave_seek,
@@ -1146,13 +1127,15 @@ class ZCutApp:
         self.tree.bind("<Double-1>", self._on_tree_double_click)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
 
-        # Barra inferior
+        # Barra inferior: todo lo que se puede sacar del análisis, en un solo lugar
         bot = tk.Frame(p, bg=BG, padx=PADX)
         bot.pack(fill="x", pady=(0, 16))
-        self.print_btn = secondary_button(bot, "Ver reporte HTML", self._print_report,
-                                          190, 38, outer=BG)
-        self.print_btn.pack(side="left")
-        self.print_btn.config_state("disabled")
+        self.cut_audio_btn = RoundedButton(
+            bot, "✂  Audio recortado", self._export_cut_audio, 190, 38,
+            bg_color=ACCENT2, bg_hover=ACCENT2_HOVER, fg_color=ON_ACCENT2, font_size=9,
+            font_weight="bold", parent_bg=BG)
+        self.cut_audio_btn.pack(side="left")
+        self.cut_audio_btn.config_state("disabled")
         self.logic_btn = RoundedButton(
             bot, "🎛  Abrir edición en Logic Pro", self._export_logic, 270, 38,
             bg_color=BLUE, bg_hover=BLUE_DIM, fg_color=ON_ACCENT, font_size=9,
@@ -1160,12 +1143,30 @@ class ZCutApp:
         self.logic_btn.pack(side="left", padx=(10, 0))
         self.logic_btn.config_state("disabled")
 
+        self._export_menu = tk.Menu(self.root, tearoff=0)
+        self._export_menu.add_command(label="Reporte HTML", command=self._print_report)
+        self._export_menu.add_command(label="Transcripción (Markdown)", command=self._export_transcript)
+        self._export_menu.add_command(label="Texto plano", command=self._export_plain_text)
+        self.print_btn = _MenuEntry(self._export_menu, 0)
+        self.export_btn = _MenuEntry(self._export_menu, 1)
+        self.plain_btn = _MenuEntry(self._export_menu, 2)
+        for b in (self.print_btn, self.export_btn, self.plain_btn):
+            b.config_state("disabled")
+        self._export_menu_btn = secondary_button(bot, "Exportar  ▾", self._open_export_menu,
+                                                 140, 38, outer=BG)
+        self._export_menu_btn.pack(side="right")
+
+    def _open_export_menu(self):
+        b = self._export_menu_btn
+        self._export_menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() - 6)
+
     # ── Sugerencias de edición ────────────────────────────────────────────────
 
     def _sugg_card_defs(self):
-        return [("inicio",        "▶  Punto de inicio", SKY),
-                ("impacto",       "★  Mayor impacto",   GOLD),
-                ("prescindibles", "✕  Prescindibles",   RED_TEXT)]
+        # clave, título, color, filtro de la tabla que activa el título, fondo activo
+        return [("inicio",        "▶  Desde el inicio", SKY,      "FROM_START", SKY_BG),
+                ("impacto",       "★  Mayor impacto",   GOLD,     "IMPACT",     GOLD_BG),
+                ("prescindibles", "✕  Prescindibles",   RED_TEXT, "SKIP",       RED_BG)]
 
     def _build_suggestions_panel(self, p):
         self.sugg_panel = tk.Frame(p, bg=BG, padx=26)
@@ -1180,13 +1181,11 @@ class ZCutApp:
                                 bg=PANEL, fg=TEXT2, hover_bg=PANEL2, hover_fg=TEXT,
                                 font=F(7, "bold"), padx=12, pady=4)
         self.sugg_toggle.pack(side="right")
-        tk.Label(head, text="Clic en una sugerencia para verla en la tabla y en la onda",
-                 font=F(7), fg=TEXT3, bg=BG).pack(side="right", padx=(0, 10))
 
         self.sugg_body = tk.Frame(self.sugg_panel, bg=BG)
         self.sugg_body.pack(fill="x", pady=(0, 14))
         self._sugg_cards = {}
-        for i, (key, title, accent) in enumerate(self._sugg_card_defs()):
+        for i, (key, title, accent, filt, active_bg) in enumerate(self._sugg_card_defs()):
             self.sugg_body.columnconfigure(i, weight=1, uniform="sugg")
             c = Card(self.sugg_body, fill=PANEL, outer=BG, radius=18, padx=16, pady=14)
             c.grid(row=0, column=i, sticky="nsew",
@@ -1194,7 +1193,13 @@ class ZCutApp:
             card = c.body
             top = tk.Frame(card, bg=PANEL)
             top.pack(fill="x", pady=(0, 6))
-            tk.Label(top, text=title, font=F(8, "bold"), fg=accent, bg=PANEL).pack(side="left")
+            # El título es también el filtro de la tabla para esa sugerencia
+            fbtn = Pill(top, title, lambda v=filt: self._toggle_filter(v), outer=PANEL,
+                        bg=PANEL2, fg=accent, hover_bg=BORDER, hover_fg=accent,
+                        font=F(8, "bold"), padx=12, pady=4)
+            fbtn.pack(side="left")
+            self._filter_btns[filt] = (fbtn, accent, active_bg, (PANEL2, accent, BORDER, accent))
+            self._filter_labels[filt] = title
             meta = tk.Label(top, text="", font=F(7, "bold"), fg=TEXT2, bg=PANEL)
             meta.pack(side="right")
             txt = tk.Text(card, height=5, wrap="word", bg=PANEL, fg=TEXT, font=F(8),
@@ -1513,7 +1518,7 @@ class ZCutApp:
         self.cut_audio_btn.config_state("disabled")
         self.logic_btn.config_state("disabled")
         self._clear_results()
-        self.progress_bar["value"] = 0
+        self._show_progress(True)
         self._set_header("processing")
         self.cancel_btn.config_text("Cancelar")
         # Ocupa el lugar de "Extraer texto plano" (desactivado mientras se
@@ -1521,6 +1526,7 @@ class ZCutApp:
         self.export_row.pack_forget()
         self.cancel_btn.pack(fill="x", pady=(8,0))
         self.cancel_btn.config_state("normal")
+        self._waveform.pack(side="right")
         self._waveform.start_animation()
         self._elapsed_id = self.root.after(1000, self._update_elapsed)
         threading.Thread(target=self._run_pipeline, daemon=True).start()
@@ -1571,6 +1577,7 @@ class ZCutApp:
     def _on_pipeline_done(self, result):
         self.processing = False
         self._waveform.stop_animation()
+        self._waveform.pack_forget()
         if self._elapsed_id:
             try: self.root.after_cancel(self._elapsed_id)
             except: pass
@@ -1581,7 +1588,7 @@ class ZCutApp:
         self.transcribe_btn.config_state(has_audio)
         self.history_btn.config_state("normal")
         self.elapsed_label.config(text="")
-        self.progress_bar["value"] = 0
+        self._show_progress(False)
 
         if result is None:
             self._set_header("error")
@@ -1645,7 +1652,7 @@ class ZCutApp:
             self.summary_var.set(f"{t} segmentos  ·  {dur}  ·  {elapsed}  ·  IA pendiente")
         else:
             r = result.get("relevant",0); d = result.get("redundant",0); c = result.get("contextual",0)
-            summary = f"{t} segs  ·  {r} relev.  ·  {d} redund.  ·  {c} ctx  ·  {dur}"
+            summary = f"Duración {dur}"   # los conteos ya están en los filtros
             if cut and result.get("target_minutes"):
                 segs = result["segments"]
                 n_cuts = sum(1 for i, sg in enumerate(segs)
@@ -1667,12 +1674,16 @@ class ZCutApp:
         self._refresh_tree()
 
     def _paint_filters(self):
-        for val, (btn, fg, abg) in self._filter_btns.items():
+        for val, (btn, fg, abg, idle) in self._filter_btns.items():
             if val == self._filter_active:
                 # Activo: píldora del color de su categoría, con borde del mismo tono.
                 btn.set_colors(abg, fg, abg, fg, border=fg if val != "TODOS" else abg)
             else:
-                btn.set_colors(PANEL, TEXT2, PANEL2, TEXT)
+                btn.set_colors(*idle)
+
+    def _toggle_filter(self, value):
+        """Filtros de las tarjetas de sugerencias: un segundo clic vuelve a Todos."""
+        self._apply_filter("TODOS" if self._filter_active == value else value)
 
     def _build_search(self, parent):
         self.search_var = tk.StringVar()
@@ -1747,7 +1758,7 @@ class ZCutApp:
 
     def _update_filter_counts(self):
         segs = self._all_segments
-        for val, (btn, _, _) in self._filter_btns.items():
+        for val, (btn, *_rest) in self._filter_btns.items():
             lbl = self._filter_labels[val]
             if not segs:
                 btn.config(text=lbl); continue
@@ -1973,7 +1984,7 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
         remove = ax.cut_ranges(segs, lambda s: id(s) in cut_ids, src_dur)
 
         self.cut_audio_btn.config_state("disabled")
-        self.progress_bar["value"] = 0
+        self._show_progress(True)
         self._set_status(f"Exportando audio recortado ({ext[1:].upper()})…")
         box = {}
 
@@ -1992,7 +2003,7 @@ Procesado en: <strong>{_fmt_time(result.get("elapsed",0))}</strong></div>
                 self.progress_bar["value"] = box["p"] * 100
             if th.is_alive():
                 self.root.after(120, poll); return
-            self.progress_bar["value"] = 0
+            self._show_progress(False)
             self.cut_audio_btn.config_state("normal")
             if "err" in box:
                 self._set_status("No se pudo exportar el audio")
